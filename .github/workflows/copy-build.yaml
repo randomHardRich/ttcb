@@ -46,16 +46,19 @@ jobs:
       - name: Clear jsDelivr cache and confirm the new build is served
         if: env.CHANGED == '1'
         run: |
-          # jsDelivr needs a moment to notice the new commit; clearing too early
-          # re-caches the old file. Wait, clear, verify, and retry a few times.
-          URL="https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}/dist/userScript.js"
+          # jsDelivr needs a couple of minutes to notice the new commit, and it
+          # refuses clears for a while after a few in a row. So: wait, clear
+          # once, check; retry only after the wait time it reports.
+          FILE="gh/${GITHUB_REPOSITORY}/dist/userScript.js"
           WANT=$(sha256sum dist/userScript.js | cut -d' ' -f1)
-          for attempt in 1 2 3 4 5; do
-            sleep 60
-            curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}/dist/userScript.js" > /dev/null || true
-            sleep 20
-            GOT=$(curl -fsS "$URL" | sha256sum | cut -d' ' -f1)
+          sleep 120
+          for attempt in 1 2 3; do
+            RESP=$(curl -fsS "https://purge.jsdelivr.net/$FILE" || true)
+            WAIT=$(echo "$RESP" | grep -o '"throttlingReset": *[0-9]*' | grep -o '[0-9]*$' || true)
+            sleep 30
+            GOT=$(curl -fsS "https://cdn.jsdelivr.net/$FILE" | sha256sum | cut -d' ' -f1)
             if [ "$GOT" = "$WANT" ]; then echo "jsDelivr serves the new build (attempt $attempt)"; exit 0; fi
-            echo "still old on attempt $attempt"
+            echo "still old on attempt $attempt (clear blocked for ${WAIT:-0}s)"
+            sleep $(( ${WAIT:-0} + 60 ))
           done
           echo "::warning::jsDelivr still serves the old build; it refreshes on its own within 12 hours"
