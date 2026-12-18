@@ -1,0 +1,50 @@
+# Copies the latest built userscript from the TizenTube fork's `tizenbrew`
+# branch into this repo, so jsDelivr serves it at the short address the
+# patched TizenTube Cobalt app loads. Runs after the fork's daily build.
+
+name: Copy latest build
+
+on:
+  schedule:
+    - cron: '47 9 * * *' # daily, 30 min after the fork's 09:17 UTC build
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: copy-build
+  cancel-in-progress: false
+
+env:
+  SOURCE: https://raw.githubusercontent.com/randomHardRich/TizenTube/tizenbrew/dist/userScript.js
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch and commit if changed
+        run: |
+          set -e
+          curl -fsSL "$SOURCE" -o dist/userScript.js.new
+          # Refuse to publish something that is obviously not the userscript.
+          test "$(wc -c < dist/userScript.js.new)" -gt 100000
+          grep -q 'enableOneClickPause' dist/userScript.js.new
+          mv dist/userScript.js.new dist/userScript.js
+          if git diff --quiet; then
+            echo "No new build."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898729+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "Update userscript from fork build"
+          git push
+          echo "CHANGED=1" >> "$GITHUB_ENV"
+
+      - name: Clear jsDelivr cache
+        if: env.CHANGED == '1'
+        run: |
+          curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}/dist/userScript.js" > /dev/null \
+            && echo purged || echo "::warning::purge failed; jsDelivr refreshes on its own within a day"
